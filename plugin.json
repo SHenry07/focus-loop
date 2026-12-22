@@ -1,0 +1,114 @@
+{
+  "name": "focus-loop",
+  "version": "0.3.3",
+  "description": "Focus mode for Mira: one box to state a task, and the agents close the loop themselves — build, self-test, hand to an independent reviewer of another family, take the issue list back to the owner, re-review within a capped number of rounds, then one honest report. Includes a session console, a hand-off board with a right-bar status line, ledger tools for the agents, a skill, a slash command, a session-start hook and two minimal themes.",
+  "author": {
+    "name": "sunheng"
+  },
+  "homepage": "https://github.com/SHenry07/focus-loop",
+  "repository": "https://github.com/SHenry07/focus-loop",
+  "license": "MIT",
+  "keywords": ["focus", "minimal", "multi-agent", "review", "handoff", "workflow"],
+  "extensions": {
+    "pro.mira": {
+      "apiVersion": 1,
+      "displayName": "Focus Loop",
+      "displayNameZh": "极简模式",
+      "descriptionZh": "一个输入框说清要做什么，剩下的由智能体自己闭环：开发 → 自测 → 交给另一家族的独立复审 → 问题清单退回原负责人修改 → 再复审（限定轮数）→ 一份如实的交付报告。包含会话旁的极简控制台、派单/复审看板（右栏状态行）、给智能体的记账工具、闭环技能、/focus 命令、会话开场自动进入极简模式的钩子，以及一深一浅两套极简主题。",
+      "icon": "pro.mira/icon.png",
+      "cover": "pro.mira/cover.png",
+      "screenshots": [
+        { "src": "pro.mira/screenshots/shot-1-console.png", "caption": "Focus console beside a session: one box, one Start button", "captionZh": "会话旁的极简控制台：一个输入框，一个开工按钮" },
+        { "src": "pro.mira/screenshots/shot-2-board.png", "caption": "Hand-off board: who took the work, who never started and why, review rounds", "captionZh": "派单看板：谁已接单、谁未启动及原因、复审第几轮" }
+      ],
+      "permissions": ["session:read", "session:prompt"],
+      "functions": { "entry": "pro.mira/functions.js", "timeoutSec": 15 },
+      "contributes": {
+        "apps": [
+          {
+            "id": "console",
+            "title": "Focus console",
+            "titleZh": "极简控制台",
+            "ui": "pro.mira/ui/console.html",
+            "scope": "session",
+            "surfaces": ["desktop", "web"],
+            "prompts": [
+              {
+                "id": "start",
+                "title": "Start",
+                "titleZh": "开工",
+                "prompt": "【极简模式 · 开工】按 focus-loop 技能把下面这项任务闭环做完：先一句话复述目标和验收标准，然后自己动手完成、自测、送交另一家族的独立复审、按问题清单修改并再复审（最多 2 轮），最后给我一份如实的交付报告。不要中途把能自己决定的事抛回给我；只有必须由我拍板或需要我登录授权的事才停下来问，并一次问清。任务说明（引用块里是我在控制台输入的原文）：{selection}"
+              },
+              {
+                "id": "continue",
+                "title": "Keep going",
+                "titleZh": "继续",
+                "prompt": "【极简模式 · 继续】按 focus-loop 技能从上次停下的地方继续，把这项任务闭环做完。补充说明（可能为空）：{selection}"
+              },
+              {
+                "id": "review",
+                "title": "Send to review",
+                "titleZh": "送审",
+                "prompt": "【极简模式 · 送审】按 focus-loop 技能第 4 步，把当前成果交给另一家族的独立复审；复审人拿到的是成果和验收标准，不带你的自测结论。派单成功才记「已送审」。补充说明（可能为空）：{selection}"
+              },
+              {
+                "id": "report",
+                "title": "Report",
+                "titleZh": "汇报",
+                "prompt": "【极简模式 · 汇报】按 focus-loop 技能第 6 步，现在就给我一份如实的进度/交付报告：做成了什么、谁接了单、谁没启动及原因、复审到第几轮、还剩什么问题。自测不算独立复核。补充说明（可能为空）：{selection}"
+              }
+            ]
+          },
+          {
+            "id": "board",
+            "title": "Hand-off board",
+            "titleZh": "派单看板",
+            "ui": "pro.mira/ui/board.html",
+            "status": true,
+            "surfaces": ["desktop", "web"]
+          }
+        ],
+        "tools": [
+          {
+            "name": "record",
+            "fn": "toolRecord",
+            "description": "Focus Loop ledger. Record ONE fact about a task you are closing the loop on, the moment it becomes true: a hand-off you made and whether it was accepted (only after the dispatch call actually returned a session or task), a participant that did not start and why, your self-test, a review request, a review verdict with its open issues, a fix round, or the final delivery. Returns the task's ledger plus rule warnings (e.g. a self-test is not an independent review; review rounds are capped). Call it once per fact; never record something that has not happened.",
+            "input": {
+              "type": "object",
+              "properties": {
+                "task": { "type": "string", "description": "Short task title, the same string every time for the same task (it is the key unless taskId is given)." },
+                "taskId": { "type": "string", "description": "Optional stable id, e.g. the item number T-12 or your session key." },
+                "event": {
+                  "type": "string",
+                  "enum": ["plan", "dispatched", "accepted", "not_started", "failed", "self_test", "review_requested", "review_passed", "review_issues", "fixed", "delivered", "blocked"],
+                  "description": "plan: goal and acceptance criteria fixed. dispatched/accepted: a hand-off was sent / the receiver actually started. not_started/failed: it did not start or broke (give the reason). self_test: the owner's own test (never counts as review). review_requested: handed to an independent reviewer. review_passed / review_issues: the reviewer's verdict. fixed: the owner fixed a review round's issues. delivered: final report given. blocked: waiting on the person (sign-in, decision)."
+                },
+                "who": { "type": "string", "description": "Who this fact is about: an assistant name, or agent + model, e.g. 'codex gpt-5.5' or 'Claude Code'." },
+                "role": { "type": "string", "enum": ["owner", "reviewer", "helper", "person"], "description": "owner = does the work and fixes; reviewer = independent reviewer; helper = another hand on part of the work; person = the human." },
+                "family": { "type": "string", "description": "Model family of `who` (Anthropic, OpenAI, Google, xAI, DeepSeek, …). Used to check the reviewer is of another family than the owner." },
+                "session": { "type": "string", "description": "Session key or task record (room#seq) of that participant, when there is one." },
+                "detail": { "type": "string", "description": "One or two lines: what was handed over, the reason it failed, the test that was run, or the open issues (numbered)." },
+                "openIssues": { "type": "integer", "description": "For review_issues: how many issues are still open." },
+                "maxRounds": { "type": "integer", "description": "Review round cap for this task (default 2, at most 5). Set it with the plan event." }
+              },
+              "required": ["task", "event", "who", "role"]
+            }
+          },
+          {
+            "name": "ledger",
+            "fn": "toolLedger",
+            "description": "Focus Loop ledger: read back one task (by task title or taskId) or, with no arguments, the ten most recent tasks — participants and their states, review rounds, warnings. Use it before the final report so the report matches what really happened.",
+            "input": {
+              "type": "object",
+              "properties": {
+                "task": { "type": "string" },
+                "taskId": { "type": "string" }
+              }
+            }
+          }
+        ],
+        "themes": ["pro.mira/themes/focus-night.json", "pro.mira/themes/focus-day.json"]
+      }
+    }
+  }
+}

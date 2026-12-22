@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>极简控制台</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--background);
+    color: var(--foreground);
+    font: 14px/1.6 var(--font-sans, system-ui, sans-serif);
+    display: flex;
+    flex-direction: column;
+  }
+  .top {
+    display: flex; align-items: center; gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    min-height: 2.5rem;
+  }
+  .dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--muted-foreground); flex: none; }
+  .dot.on { background: var(--primary); }
+  .sess { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  main {
+    flex: 1;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 1rem 1rem 3rem;
+    gap: 1.25rem;
+  }
+  h1 { margin: 0; font-size: 1.6rem; font-weight: 600; letter-spacing: 0.01em; text-align: center; }
+  .sub { margin: -0.6rem 0 0; color: var(--muted-foreground); font-size: 13px; text-align: center; }
+  .box {
+    width: 100%; max-width: 42rem;
+    border: 1px solid var(--border);
+    background: var(--card);
+    border-radius: 1.5rem;
+    padding: 0.85rem 0.85rem 0.6rem 1.1rem;
+    display: flex; flex-direction: column; gap: 0.5rem;
+  }
+  .box:focus-within { border-color: var(--muted-foreground); }
+  textarea {
+    width: 100%; min-height: 3.2rem; max-height: 40vh;
+    resize: none; border: 0; outline: 0; background: transparent; color: inherit;
+    font: inherit; font-size: 15px; line-height: 1.55; padding: 0.15rem 0;
+  }
+  textarea::placeholder { color: var(--muted-foreground); }
+  .row { display: flex; align-items: center; gap: 0.5rem; }
+  .row .grow { flex: 1; color: var(--muted-foreground); font-size: 12px; }
+  button {
+    font: inherit; cursor: pointer; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: inherit;
+    padding: 0.35rem 0.85rem; font-size: 13px;
+  }
+  button:hover:not(:disabled) { border-color: var(--muted-foreground); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.go {
+    background: var(--primary); color: var(--primary-foreground, var(--background));
+    border-color: var(--primary); font-weight: 600; padding: 0.4rem 1.1rem;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: center; }
+  .msg { min-height: 1.4em; font-size: 13px; color: var(--muted-foreground); text-align: center; max-width: 42rem; }
+  .msg.err { color: var(--destructive, var(--foreground)); }
+  .msg.warn { color: var(--foreground); }
+  .recent { width: 100%; max-width: 42rem; display: none; flex-direction: column; gap: 0.35rem; }
+  .recent.on { display: flex; }
+  .recent h2 { margin: 0 0 0.2rem; font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+  .task {
+    display: flex; align-items: center; gap: 0.6rem;
+    border: 1px solid var(--border); border-radius: 0.9rem; padding: 0.45rem 0.8rem; font-size: 13px;
+  }
+  .task .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pill { font-size: 11px; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 0 0.5rem; white-space: nowrap; }
+  .warn { font-size: 11px; color: var(--destructive, var(--foreground)); white-space: nowrap; }
+  .empty { display: none; text-align: center; color: var(--muted-foreground); max-width: 28rem; }
+  body.unbound .empty { display: block; }
+</style>
+</head>
+<body>
+  <div class="top"><span class="dot" id="dot"></span><span class="sess" id="sess">正在连接会话…</span></div>
+  <main>
+    <h1>要完成什么？</h1>
+    <p class="sub">说一次就好。它会自己做完、自测、找另一家族的智能体复审、改到通过，最后给你一份报告。</p>
+
+    <p class="empty" id="empty">没认出旁边是哪个会话，不影响使用：点按钮会把内容填进你眼前的输入框，看一眼再自己按发送。</p>
+
+    <div class="box">
+      <textarea id="ask" rows="2" placeholder="例如：把 docs 里的报价单做成可以在线填写的网页，手机上也能用" aria-label="任务说明"></textarea>
+      <div class="row">
+        <span class="grow" id="hint">点「开工」填入会话输入框</span>
+        <button class="go" id="go" disabled>开工</button>
+      </div>
+    </div>
+
+    <div class="chips">
+      <button data-p="continue" title="从上次停下的地方继续把任务做完（输入框里的话作为补充说明）">继续</button>
+      <button data-p="review" title="把当前成果交给另一家族的独立复审">送审</button>
+      <button data-p="report" title="现在就要一份如实的进度/交付报告">汇报</button>
+    </div>
+
+    <div class="msg" id="msg" role="status"></div>
+    <div class="msg warn" id="crowd"></div>
+
+    <section class="recent" id="recent">
+      <h2>派单看板 · 最近</h2>
+      <div id="tasks"></div>
+    </section>
+  </main>
+
+<script>
+(function () {
+  var ask = document.getElementById('ask');
+  var go = document.getElementById('go');
+  var msg = document.getElementById('msg');
+  var busy = false;
+
+  var ERR = {
+    no_session: '这个控制台没有绑定会话（或会话已不存在）：请在一个会话里重新打开它。',
+    not_open_to_you: '这个会话不对你开放，不能替你发送。',
+    needs_gesture: '需要你亲手点一下按钮才能发送。',
+    not_granted: '插件还没有获得「向会话发送」的授权：请管理员在 设置 › 插件 › Mira 插件 里批准。',
+    rate_limited: '发得太快了，稍等几秒再试。'
+  };
+
+  function say(text, kind) {
+    msg.textContent = text || '';
+    msg.className = 'msg' + (kind === true ? ' err' : (kind ? ' ' + kind : ''));
+  }
+  function errText(e) {
+    if (!e) return '发送失败。';
+    return ERR[e.code] || ('发送失败：' + (e.message || e.code || String(e)));
+  }
+
+  // Bound = Mira told this page which session it stands beside. It is not always told (opened from the
+  // chat page, or a tab kept from before), so an unbound console still works through fillComposer.
+  var bound = false;
+  function checkBound() {
+    if (bound) return;
+    try { bound = !!space.session.bound(); } catch (e) { bound = false; }
+    document.body.classList.toggle('unbound', !bound);
+    document.getElementById('dot').classList.toggle('on', bound);
+    if (!bound) { document.getElementById('sess').textContent = '未绑定会话 · 内容会填进你眼前的输入框'; return; }
+    space.session.info().then(function (s) {
+      myFolder = s.folder || '';
+      watchCrowd();
+      var bits = [s.title || '未命名会话'];
+      if (s.agent) bits.push(s.agent);
+      if (s.folder) bits.push(s.folder);
+      document.getElementById('sess').textContent = bits.join(' · ');
+    }, function (e) {
+      document.getElementById('sess').textContent = e && e.code === 'not_granted' ? '已绑定会话（未授权读取会话名）' : '已绑定会话';
+    });
+  }
+
+  // ---- live session status (Mira 0.0.910+: space.sessions.list/watch, needs session:read) ----
+  function liveOf(status) {
+    // Exact values only: a word like "not_started" must not read as running.
+    // Mira 0.0.914 sends exactly waiting | running | error | idle (archived sessions are left out);
+    // the other words stay for older/newer hosts. Kept identical in board.html and console.html.
+    var s = String(status || '').toLowerCase();
+    var RUN = { running: 1, streaming: 1, busy: 1, working: 1, queued: 1, starting: 1, thinking: 1 };
+    var END = { completed: 1, done: 1, idle: 1, settled: 1, finished: 1, stopped: 1, interrupted: 1 };
+    var BAD = { failed: 1, error: 1, errored: 1, crashed: 1, aborted: 1 };
+    if (BAD[s]) return { zh: '出错', bad: true, run: false };
+    if (s === 'waiting') return { zh: '等你回复', bad: false, run: true };
+    if (RUN[s]) return { zh: '运行中', bad: false, run: true };
+    if (END[s]) return { zh: '已结束', bad: false, run: false };
+    return { zh: s ? '未知（' + s + '）' : '未知', bad: false, run: false };
+  }
+
+  // Other sessions running in this session's folder: likely to write the same files.
+  var myFolder = '';
+  // Reviewer sessions recorded in the ledger run beside their owner by design: not a clash.
+  function reviewerKeys(tasks) {
+    var keys = {};
+    (tasks || []).forEach(function (t) {
+      (t.participants || []).forEach(function (p) { if (p.role === 'reviewer' && p.session) keys[p.session] = 1; });
+    });
+    return keys;
+  }
+  var lastSessions = null, skipKeys = {};
+  function checkCrowd(r) {
+    if (r) lastSessions = r;
+    if (!myFolder || !lastSessions) return;
+    var arr = (lastSessions.sessions || []).filter(function (s) { return s.folder === myFolder && liveOf(s.status).run && !skipKeys[s.key]; });
+    var c = document.getElementById('crowd');
+    c.textContent = arr.length > 1 ? '⚠ 文件夹「' + myFolder + '」里现在有 ' + arr.length + ' 个会话在跑，可能会改同一批文件。同一任务只留一个会话做。' : '';
+  }
+  function watchCrowd() {
+    try {
+      if (!space.sessions || typeof space.sessions.list !== 'function') {
+        document.getElementById('crowd').textContent = '这个版本的 Mira 不提供会话状态：不会提醒同一文件夹里的并发会话。';
+        return;
+      }
+      space.sessions.list({ limit: 100 }).then(checkCrowd, function (e) {
+        document.getElementById('crowd').textContent = '读不到会话状态（' + ((e && (e.code || e.message)) || e) + '）：不会提醒同一文件夹里的并发会话。';
+      });
+      if (typeof space.sessions.watch === 'function') space.sessions.watch(checkCrowd);
+    } catch (e) {
+      document.getElementById('crowd').textContent = '读不到会话状态：不会提醒同一文件夹里的并发会话。';
+    }
+  }
+
+  var START = '【极简模式 · 开工】按 focus-loop 技能把下面这项任务闭环做完：先一句话复述目标和验收标准，再自己完成、自测、送交另一家族的独立复审、按问题清单修改并再复审，最后给我一份如实的交付报告。成果放进这个任务自己的子目录。\n\n';
+
+  // The same three requests as the manifest's prompts, for when they go through the composer.
+  var ASK = {
+    'continue': '【极简模式 · 继续】按 focus-loop 技能从上次停下的地方继续，把这项任务闭环做完。',
+    review: '【极简模式 · 送审】按 focus-loop 技能第 4 步，把当前成果交给另一家族的独立复审；复审人拿到的是成果和验收标准，不带你的自测结论。派单成功才记「已送审」。',
+    report: '【极简模式 · 汇报】按 focus-loop 技能第 6 步，现在就给我一份如实的进度/交付报告：做成了什么、谁接了单、谁没启动及原因、复审到第几轮、还剩什么问题。自测不算独立复核。'
+  };
+
+  // Put text into the composer the person is looking at; they press send.
+  // If filling fails and the page is bound, the next press sends directly: a fresh click is a fresh
+  // gesture, which session.send needs. Unbound there is nothing to send to, so the text stays here.
+  var fillFailed = false;
+  function canFill() { return !!(space.ui && typeof space.ui.fillComposer === 'function'); }
+  function fill(text, onDone) {
+    busy = true; sync();
+    say('正在填入输入框…');
+    // Unbound we cannot tell whose draft is there: add to it, never replace it.
+    space.ui.fillComposer(text, { mode: bound ? 'replace' : 'append' }).then(function () {
+      busy = false; ask.value = ''; grow(); sync();
+      say(onDone);
+    }, function (e) {
+      busy = false; fillFailed = bound; sync();
+      var why = '填入输入框没成功（' + ((e && (e.code || e.message)) || e) + '）。';
+      say(why + (bound ? '再按一次，就改用固定模板直接发送。' : '请先点开一个会话，让它的输入框露出来，再点一次。你写的内容还在这里。'), true);
+    });
+  }
+  function noWay() { say('这个版本的 Mira 不能替你填输入框：请从一个会话旁重新打开控制台，或直接在会话里输入 /focus 加上任务。', true); }
+
+  function start(text) {
+    if (busy) return;
+    checkBound();
+    if (canFill() && !(bound && fillFailed)) {
+      return fill(START + text.trim(), '已填进输入框：看一眼，按发送就开工。进度在会话里，派单和复审情况在「派单看板」。');
+    }
+    return bound ? send('start', text) : noWay();
+  }
+  function quick(id, text) {
+    if (busy) return;
+    checkBound();
+    if (bound) return send(id, text);
+    if (!canFill()) return noWay();
+    fill(ASK[id] + (text.trim() ? '\n\n补充说明：' + text.trim() : ''), '已填进输入框：看一眼，按发送就行。');
+  }
+
+  function sync() {
+    go.disabled = busy || !ask.value.trim();
+  }
+  function grow() {
+    ask.style.height = 'auto';
+    ask.style.height = Math.min(ask.scrollHeight, window.innerHeight * 0.4) + 'px';
+  }
+
+  function send(promptId, text) {
+    if (busy) return;
+    busy = true; sync();
+    say('正在交给当前会话…');
+    var payload = text && text.trim() ? text.trim() : undefined;
+    space.session.send(promptId, payload).then(function () {
+      busy = false;
+      if (promptId === 'start' || payload) { ask.value = ''; grow(); }
+      sync();
+      say(promptId === 'start' ? '已开工。进度在会话里，派单和复审情况在「派单看板」。' : '已发送。');
+      try { space.ui.toast(promptId === 'start' ? '极简模式：已开工' : '极简模式：已发送'); } catch (e) {}
+      setTimeout(loadRecent, 4000);
+    }, function (e) {
+      busy = false; sync();
+      say(errText(e), true);
+    });
+  }
+
+  ask.addEventListener('input', function () { grow(); sync(); });
+  go.addEventListener('click', function () { if (ask.value.trim()) start(ask.value); });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-p]'), function (b) {
+    b.addEventListener('click', function () { quick(b.getAttribute('data-p'), ask.value); });
+  });
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text;
+    return n;
+  }
+
+  function loadRecent() {
+    space.fn('board', {}).then(function (r) {
+      skipKeys = reviewerKeys(r && r.tasks);
+      checkCrowd();
+      var list = (r && r.tasks || []).slice(0, 3);
+      var box = document.getElementById('tasks');
+      box.textContent = '';
+      document.getElementById('recent').classList.toggle('on', list.length > 0);
+      list.forEach(function (t) {
+        var row = el('div', 'task');
+        row.appendChild(el('span', 't', t.task));
+        if (t.warnings && t.warnings.length) row.appendChild(el('span', 'warn', '⚠ ' + t.warnings.length));
+        if (t.reviewRound) row.appendChild(el('span', 'pill', '复审 ' + t.reviewRound + '/' + t.maxRounds));
+        row.appendChild(el('span', 'pill', t.phaseZh));
+        box.appendChild(row);
+      });
+    }, function (e) {
+      var box = document.getElementById('tasks');
+      box.textContent = '';
+      document.getElementById('recent').classList.add('on');
+      box.appendChild(el('div', 'task', '读取派单看板失败：' + ((e && (e.message || e.code)) || e) + '（不影响开工）'));
+    });
+  }
+
+  loadRecent();
+  var pushed = false;
+  try { if (space.storage && typeof space.storage.watch === 'function') { space.storage.watch(loadRecent); pushed = true; } } catch (e) {}
+  setInterval(function () { if (!document.hidden) loadRecent(); }, pushed ? 60000 : 15000);
+  checkBound();
+  window.addEventListener('focus', checkBound);
+  grow(); sync();
+  ask.focus();
+})();
+</script>
+</body>
+</html>

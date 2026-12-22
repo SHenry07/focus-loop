@@ -1,0 +1,26 @@
+{
+  "label": "极简 · 夜",
+  "family": "dark",
+  "colors": { "bg": "#000000", "chrome": "#000000", "fg": "#ececec", "accent": "#f2f2f2" },
+  "tokens": {
+    "--th-sidebar": "#0a0a0a",
+    "--surface-2": "#111111",
+    "--surface-3": "#1a1a1a",
+    "--surface-elev": "#161616",
+    "--th-modal-bg": "#121212",
+    "--accent-text": "#f2f2f2",
+    "--accent-fg": "#000000",
+    "--th-primary": "#f2f2f2",
+    "--th-primary-fg": "#000000",
+    "--th-primary-h": "#d9d9d9",
+    "--th-control-bg": "#161616",
+    "--th-control-bg-h": "#202020",
+    "--th-selected-bg": "#1c1c1c",
+    "--edge-subtle": "#1a1a1a",
+    "--edge-default": "#262626",
+    "--edge-strong": "#3a3a3a",
+    "--brand-glow-a": "#8a8a8a",
+    "--brand-glow-b": "#3a3a3a"
+  },
+  "style": { "corners": "round", "depth": "flat", "bubble": "round" }
+}

@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>派单看板</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--background); color: var(--foreground);
+    font: 14px/1.55 var(--font-sans, system-ui, sans-serif);
+  }
+  header {
+    position: sticky; top: 0; z-index: 1;
+    display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;
+    padding: 0.85rem 1.25rem; background: var(--background); border-bottom: 1px solid var(--border);
+  }
+  header h1 { margin: 0; font-size: 1.05rem; font-weight: 600; flex: 1; white-space: nowrap; }
+  .sum { color: var(--muted-foreground); font-size: 12px; }
+  button {
+    font: inherit; font-size: 12px; cursor: pointer; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: inherit; padding: 0.25rem 0.75rem;
+  }
+  button:hover { border-color: var(--muted-foreground); }
+  main { padding: 1rem 1.25rem 2rem; display: flex; flex-direction: column; gap: 0.9rem; max-width: 60rem; margin: 0 auto; }
+  .card { border: 1px solid var(--border); background: var(--card); border-radius: 1rem; padding: 0.9rem 1rem; }
+  .head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+  .head .t { font-weight: 600; flex: 1; min-width: 10rem; }
+  .pill { font-size: 11px; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 0 0.55rem; white-space: nowrap; }
+  .pill.strong { color: var(--foreground); border-color: var(--muted-foreground); }
+  table { width: 100%; border-collapse: collapse; margin-top: 0.6rem; font-size: 13px; }
+  th, td { text-align: left; padding: 0.35rem 0.5rem 0.35rem 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-weight: 500; color: var(--muted-foreground); font-size: 12px; }
+  tr:last-child td { border-bottom: 0; }
+  td.state { min-width: 5.5em; }
+  .why { font-size: 12px; color: var(--muted-foreground); font-weight: 400; }
+  .bad { font-weight: 600; }
+  .muted { color: var(--muted-foreground); }
+  .warns { margin: 0.6rem 0 0; padding: 0.5rem 0.75rem; border-radius: 0.6rem; border: 1px dashed var(--muted-foreground); list-style: none; font-size: 13px; }
+  .warns li::before { content: "⚠ "; }
+  .next { margin-top: 0.5rem; font-size: 12px; color: var(--muted-foreground); }
+  details { margin-top: 0.5rem; font-size: 12px; }
+  summary { cursor: pointer; color: var(--muted-foreground); }
+  .log { margin: 0.4rem 0 0; padding: 0; list-style: none; }
+  .log li { padding: 0.15rem 0; border-bottom: 1px dotted var(--border); }
+  .banner { border: 1px dashed var(--muted-foreground); border-radius: 0.8rem; padding: 0.55rem 0.85rem; font-size: 13px; }
+  .banner::before { content: "⚠ "; }
+  .live { font-size: 11px; color: var(--muted-foreground); }
+  .live.bad { color: var(--foreground); font-weight: 600; }
+  .empty { text-align: center; color: var(--muted-foreground); padding: 3rem 1rem; }
+  .empty b { color: var(--foreground); font-weight: 600; }
+  @media (max-width: 36rem) {
+    th.fam, td.fam, th.ses, td.ses { display: none; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <h1>派单看板</h1>
+    <span class="sum" id="sum"></span>
+    <span class="sum" id="livehint"></span>
+    <button id="refresh">刷新</button>
+    <button id="clear">清除已交付</button>
+  </header>
+  <main>
+    <div id="banners"></div>
+    <div id="list" style="display:flex;flex-direction:column;gap:0.9rem"></div>
+  </main>
+
+<script>
+(function () {
+  var list = document.getElementById('list');
+  var ROLE = { owner: '负责人', reviewer: '复审人', helper: '协作者', person: '用户' };
+  var BAD = { '未启动': 1, '失败': 1, '已派单 · 待接单': 1 };
+
+
+  // ---- live session status (Mira 0.0.910+: space.sessions.list/watch, needs session:read) ----
+  function liveOf(status) {
+    // Exact values only: a word like "not_started" must not read as running.
+    // Mira 0.0.914 sends exactly waiting | running | error | idle (archived sessions are left out);
+    // the other words stay for older/newer hosts. Kept identical in board.html and console.html.
+    var s = String(status || '').toLowerCase();
+    var RUN = { running: 1, streaming: 1, busy: 1, working: 1, queued: 1, starting: 1, thinking: 1 };
+    var END = { completed: 1, done: 1, idle: 1, settled: 1, finished: 1, stopped: 1, interrupted: 1 };
+    var BAD = { failed: 1, error: 1, errored: 1, crashed: 1, aborted: 1 };
+    if (BAD[s]) return { zh: '出错', bad: true, run: false };
+    if (s === 'waiting') return { zh: '等你回复', bad: false, run: true };
+    if (RUN[s]) return { zh: '运行中', bad: false, run: true };
+    if (END[s]) return { zh: '已结束', bad: false, run: false };
+    return { zh: s ? '未知（' + s + '）' : '未知', bad: false, run: false };
+  }
+
+  var sessions = null;          // key -> summary, or null when the host cannot tell us
+  var SESSION_LIMIT = 100;      // the host refuses a larger limit (Mira 0.0.914: 1–100)
+  var sessionsCapped = false;   // the list hit the limit, so a missing session proves nothing
+  var lastTasks = [];
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  function renderEmpty() {
+    var d = el('div', 'empty');
+    d.appendChild(el('p', null, '还没有记录。'));
+    var p = el('p');
+    p.appendChild(document.createTextNode('在一个会话旁打开'));
+    p.appendChild(el('b', null, '「极简控制台」'));
+    p.appendChild(document.createTextNode('说出任务并点开工；智能体每派一次单、每轮复审，都会记到这里。'));
+    d.appendChild(p);
+    list.appendChild(d);
+  }
+
+  function renderTask(t) {
+    var c = el('section', 'card');
+    var h = el('div', 'head');
+    h.appendChild(el('span', 't', t.task));
+    if (t.taskId) h.appendChild(el('span', 'pill', t.taskId));
+    h.appendChild(el('span', 'pill strong', t.phaseZh));
+    h.appendChild(el('span', 'pill', '复审 ' + t.reviewRound + '/' + t.maxRounds + ' 轮'));
+    if (t.openIssues) h.appendChild(el('span', 'pill', '未解决 ' + t.openIssues));
+    var del = el('button', null, '移除');
+    del.title = '从看板移除这项记录（不影响会话本身）';
+    del.addEventListener('click', function () {
+      space.fn('removeTask', { key: t.key }).then(load, showErr);
+    });
+    h.appendChild(del);
+    c.appendChild(h);
+
+    var tb = el('table');
+    var hr = el('tr');
+    ['角色', '谁', '家族', '状态', '会话'].forEach(function (x, i) {
+      hr.appendChild(el('th', i === 2 ? 'fam' : (i === 4 ? 'ses' : null), x));
+    });
+    tb.appendChild(hr);
+    (t.participants || []).forEach(function (p) {
+      var r = el('tr');
+      r.appendChild(el('td', null, ROLE[p.role] || p.role));
+      r.appendChild(el('td', null, p.who));
+      r.appendChild(el('td', 'fam muted', p.family || '—'));
+      var st = el('td', 'state');
+      st.appendChild(el('div', BAD[p.state] ? 'bad' : null, p.state));
+      if (p.reason) st.appendChild(el('div', 'why', p.reason));
+      var lv = liveCell(p);
+      if (lv) st.appendChild(lv);
+      r.appendChild(st);
+      r.appendChild(el('td', 'ses muted', p.session || ''));
+      tb.appendChild(r);
+    });
+    c.appendChild(tb);
+
+    if (t.warnings && t.warnings.length) {
+      var ul = el('ul', 'warns');
+      t.warnings.forEach(function (w) { ul.appendChild(el('li', null, w)); });
+      c.appendChild(ul);
+    }
+    if (t.next) c.appendChild(el('div', 'next', '下一步：' + t.next));
+
+    if (t.events && t.events.length) {
+      var d = el('details');
+      d.appendChild(el('summary', null, '经过（' + t.events.length + ' 条）'));
+      var ol = el('ul', 'log');
+      t.events.slice().reverse().forEach(function (e) {
+        ol.appendChild(el('li', null, e.at + '  ' + e.who + '（' + (ROLE[e.role] || e.role) + '）' + e.event + (e.detail ? '：' + e.detail : '')));
+      });
+      d.appendChild(ol);
+      c.appendChild(d);
+    }
+    return c;
+  }
+
+  // What the session itself says, next to what the ledger says.
+  var CLAIMS_RUNNING = { '已接单': 1, '复审中': 1, '已派单 · 待接单': 1 };
+  function liveCell(p) {
+    if (!sessions || !p.session) return null;
+    var s = sessions[p.session];
+    if (!s) {
+      // The host lists at most 100 recent sessions and leaves archived ones out: absence is proof only below the cap.
+      if (sessionsCapped) return el('div', 'live', '不在最近 ' + SESSION_LIMIT + ' 个会话里，无法核对');
+      return CLAIMS_RUNNING[p.state] ? el('div', 'live bad', '会话列表里没有 ' + p.session + '：账本说在跑，但这个会话不存在或已归档') : el('div', 'live', '会话不在列表里（可能已归档）');
+    }
+    var lv = liveOf(s.status);
+    return el('div', 'live' + (lv.bad ? ' bad' : ''), '实时：' + lv.zh);
+  }
+
+  // Reviewer sessions recorded in the ledger run beside their owner by design: not a clash.
+  function reviewerKeys(tasks) {
+    var keys = {};
+    (tasks || []).forEach(function (t) {
+      (t.participants || []).forEach(function (p) { if (p.role === 'reviewer' && p.session) keys[p.session] = 1; });
+    });
+    return keys;
+  }
+  function renderBanners() {
+    var box = document.getElementById('banners');
+    box.textContent = '';
+    if (!sessions) return;
+    var skip = reviewerKeys(lastTasks);
+    var byFolder = {};
+    Object.keys(sessions).forEach(function (k) {
+      var s = sessions[k];
+      if (!liveOf(s.status).run || !s.folder || skip[k]) return;
+      (byFolder[s.folder] = byFolder[s.folder] || []).push(s);
+    });
+    Object.keys(byFolder).forEach(function (f) {
+      var arr = byFolder[f];
+      if (arr.length < 2) return;
+      var names = arr.slice(0, 4).map(function (s) { return s.title || s.key; }).join('、');
+      box.appendChild(el('div', 'banner', '文件夹「' + f + '」里同时有 ' + arr.length + ' 个会话在跑（' + names + (arr.length > 4 ? ' 等' : '') + '）：它们可能在改同一批文件。同一任务只留一个负责人会话。'));
+    });
+  }
+
+  function takeSessions(r) {
+    var arr = (r && r.sessions) || [];
+    sessions = {};
+    sessionsCapped = arr.length >= SESSION_LIMIT;
+    arr.forEach(function (s) { if (s && s.key) sessions[s.key] = s; });
+    document.getElementById('livehint').textContent = '实时会话 ' + arr.length + ' 个';
+    renderBanners();
+    render();
+  }
+
+  function showErr(e) {
+    list.textContent = '';
+    var d = el('div', 'empty');
+    d.appendChild(el('p', null, '读取看板失败：' + ((e && (e.message || e.code)) || e)));
+    var b = el('button', null, '清空账本');
+    b.title = '删除全部记录，从空账本重来（不影响任何会话）';
+    b.addEventListener('click', function () {
+      if (b.getAttribute('data-sure')) { space.fn('resetLedger', {}).then(load, showErr); return; }
+      b.setAttribute('data-sure', '1'); b.textContent = '再点一次确认清空';
+    });
+    d.appendChild(b);
+    list.appendChild(d);
+  }
+
+  function load() {
+    space.fn('board', {}).then(function (r) {
+      lastTasks = (r && r.tasks) || [];
+      renderBanners();
+      render();
+    }, showErr);
+  }
+
+  function render() {
+      var tasks = lastTasks;
+      list.textContent = '';
+      var live = tasks.filter(function (t) { return t.phase !== 'delivered'; }).length;
+      var warn = tasks.filter(function (t) { return t.warnings && t.warnings.length; }).length;
+      document.getElementById('sum').textContent = tasks.length
+        ? live + ' 项进行中 · ' + (tasks.length - live) + ' 项已交付' + (warn ? ' · ' + warn + ' 项有提醒' : '')
+        : '';
+      if (!tasks.length) return renderEmpty();
+      tasks.forEach(function (t) { list.appendChild(renderTask(t)); });
+  }
+
+  document.getElementById('refresh').addEventListener('click', load);
+  document.getElementById('clear').addEventListener('click', function () {
+    space.fn('clearDelivered', {}).then(load, showErr);
+  });
+  load();
+
+  // Live updates: storage pushes when available, else a slow poll.
+  var pushed = false;
+  try {
+    if (space.storage && typeof space.storage.watch === 'function') {
+      space.storage.watch(function () { load(); });
+      pushed = true;
+    }
+  } catch (e) { pushed = false; }
+  setInterval(function () { if (!document.hidden) load(); }, pushed ? 60000 : 10000);
+
+  // Session status: only on hosts that have it (0.0.910+) and once session:read is granted.
+  try {
+    if (space.sessions && typeof space.sessions.list === 'function') {
+      space.sessions.list({ limit: SESSION_LIMIT }).then(takeSessions, function (e) {
+        document.getElementById('livehint').textContent = '读不到会话状态（' + ((e && (e.code || e.message)) || e) + '），只显示账本';
+      });
+      if (typeof space.sessions.watch === 'function') space.sessions.watch(takeSessions);
+    } else {
+      document.getElementById('livehint').textContent = '这个版本的 Mira 不提供会话状态，只显示账本';
+    }
+  } catch (e) { /* ledger-only */ }
+})();
+</script>
+</body>
+</html>
