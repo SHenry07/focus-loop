@@ -1,6 +1,6 @@
 {
   "name": "focus-loop",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Focus mode for Mira: one box to state a task, and the agents close the loop themselves — build, self-test, hand to an independent reviewer of another family, take the issue list back to the owner, re-review within a capped number of rounds, then one honest report. Includes a session console, a hand-off board with a right-bar status line, ledger tools for the agents, a skill, a slash command, a session-start hook and two minimal themes.",
   "author": {
     "name": "sunheng"
