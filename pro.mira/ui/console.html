@@ -223,7 +223,10 @@
     busy = true; sync();
     say('正在填入输入框…');
     // Unbound we cannot tell whose draft is there: add to it, never replace it.
-    space.ui.fillComposer(text, { mode: bound ? 'replace' : 'append' }).then(function () {
+    // Mira before 0.0.941 answers nothing, not even a promise; later ones say { ok: false, code } when nothing went in.
+    Promise.resolve(space.ui.fillComposer(text, { mode: bound ? 'replace' : 'append' })).then(function (r) {
+      if (r && r.ok === false) throw r;
+    }).then(function () {
       busy = false; ask.value = ''; grow(); sync();
       say(onDone);
     }, function (e) {
